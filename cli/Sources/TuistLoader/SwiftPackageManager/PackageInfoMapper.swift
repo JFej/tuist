@@ -111,6 +111,7 @@ public final class PackageInfoMapper: PackageInfoMapping {
     /// https://github.com/apple/swift-package-manager/blob/751f0b2a00276be2c21c074f4b21d952eaabb93b/Sources/PackageLoading/PackageBuilder.swift#L488
     fileprivate static let predefinedSourceDirectories = ["Sources", "Source", "src", "srcs"]
     fileprivate static let predefinedTestDirectories = ["Tests", "Sources", "Source", "src", "srcs"]
+    fileprivate static let predefinedPluginDirectories = ["Plugins", "Sources", "Source", "src", "srcs"]
     private let moduleMapGenerator: SwiftPackageManagerModuleMapGenerating
     private let fileSystem: FileSysteming
     private let rootDirectoryLocator: RootDirectoryLocating
@@ -389,7 +390,7 @@ public final class PackageInfoMapper: PackageInfoMapping {
         // Ignores or passes a target based on the `type` and the `packageType`.
         // After that, it assumes that no target is ignored.
         switch target.type {
-        case .regular, .system, .macro:
+        case .regular, .system, .macro, .plugin:
             break
         case .test, .executable:
             switch packageType {
@@ -448,7 +449,7 @@ public final class PackageInfoMapper: PackageInfoMapping {
 
         var destinations: ProjectDescription.Destinations
         switch target.type {
-        case .macro, .executable:
+        case .macro, .executable, .plugin:
             destinations = Set([.mac])
         case .test:
             var testDestinations = Set(XcodeGraph.Destination.allCases)
@@ -568,6 +569,15 @@ public final class PackageInfoMapper: PackageInfoMapping {
             }
         }
 
+        dependencies.append(
+            contentsOf: pluginUsageDependencies(
+                targetName: target.name,
+                packageInfo: packageInfo,
+                packageModuleAliases: packageModuleAliases,
+                packageFolder: packageFolder
+            )
+        )
+
         let targetName = packageModuleAliases[packageInfo.name]?[target.name] ?? target.name
         let productName = PackageInfoMapper
             .sanitize(targetName: targetName)
@@ -649,6 +659,37 @@ public final class PackageInfoMapper: PackageInfoMapping {
             } else {
                 return .external(name: name, condition: platformCondition)
             }
+        }
+    }
+
+    private func pluginUsageDependencies(
+        targetName: String,
+        packageInfo: PackageInfo,
+        packageModuleAliases: [String: [String: String]],
+        packageFolder: AbsolutePath
+    ) -> [ProjectDescription.TargetDependency] {
+        let pluginUsages = PackageInfoPluginUsageStore.shared
+            .pluginUsages(for: packageFolder, targetName: targetName)
+        guard pluginUsages.isEmpty == false else {
+            return []
+        }
+
+        let moduleAliases = packageModuleAliases[packageInfo.name]
+        return pluginUsages.flatMap { usage in
+            var dependencies: [ProjectDescription.TargetDependency] = []
+            let pluginName = moduleAliases?[usage.name] ?? usage.name
+            dependencies.append(.package(product: pluginName, type: .plugin))
+
+            if let pluginProduct = packageInfo.products.first(where: { $0.name == usage.name && $0.type == .plugin }) {
+                for pluginTargetName in pluginProduct.targets {
+                    let resolvedName = moduleAliases?[pluginTargetName] ?? pluginTargetName
+                    dependencies.append(.target(name: resolvedName))
+                }
+            } else if packageInfo.targets.contains(where: { $0.name == usage.name && $0.type == .plugin }) {
+                dependencies.append(.target(name: pluginName))
+            }
+
+            return dependencies
         }
     }
 
@@ -746,6 +787,8 @@ extension ProjectDescription.Product {
         switch type {
         case .macro:
             return .macro
+        case .plugin:
+            return .commandLineTool
         case .executable:
             return .commandLineTool
         case .test:
@@ -1447,9 +1490,14 @@ extension PackageInfo.Target {
             return packageFolder.appending(try RelativePath(validating: path))
         }
 
-        let predefinedDirectories = type == .test
-            ? PackageInfoMapper.predefinedTestDirectories
-            : PackageInfoMapper.predefinedSourceDirectories
+        let predefinedDirectories = switch type {
+        case .test:
+            PackageInfoMapper.predefinedTestDirectories
+        case .plugin:
+            PackageInfoMapper.predefinedPluginDirectories
+        default:
+            PackageInfoMapper.predefinedSourceDirectories
+        }
 
         for directory in predefinedDirectories {
             // Standard layout: Sources/TargetName/

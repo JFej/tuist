@@ -240,6 +240,12 @@ public protocol GraphTraversing {
     ///   - name: Target name.
     func directSwiftMacroExecutables(path: AbsolutePath, name: String) -> Set<GraphDependencyReference>
 
+    /// Given a project and a target name, it returns all the direct package dependencies that represent Swift Package plugins.
+    /// - Parameters:
+    ///   - path: Path to the directory that contains the project.
+    ///   - name: Target name.
+    func directSwiftPackagePluginExecutables(path: AbsolutePath, name: String) -> Set<String>
+
     /// Given a project and a target name, it returns all the direct target dependencies that are a target representing
     /// a Swift Macro
     /// - Parameters:

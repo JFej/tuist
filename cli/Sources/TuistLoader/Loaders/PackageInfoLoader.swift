@@ -71,8 +71,11 @@ public final class PackageInfoLoader: PackageInfoLoading {
 
         let data = Data(json.utf8)
         let decoder = JSONDecoder()
-
-        return try decoder.decode(PackageInfo.self, from: data)
+        let packageInfo = try decoder.decode(PackageInfo.self, from: data)
+        if let pluginUsages = Self.pluginUsagesByTarget(from: data) {
+            PackageInfoPluginUsageStore.shared.setPluginUsages(pluginUsages, for: path)
+        }
+        return packageInfo
     }
 
     public func buildFatReleaseBinary(
@@ -125,5 +128,43 @@ public final class PackageInfoLoader: PackageInfoLoading {
             packagePath.pathString,
         ]
             + extraArguments
+    }
+}
+
+private extension PackageInfoLoader {
+    struct PluginUsageDump: Decodable {
+        let targets: [TargetDump]
+
+        struct TargetDump: Decodable {
+            let name: String
+            let pluginUsages: [PluginUsage]?
+        }
+
+        struct PluginUsage: Decodable {
+            let name: String
+            let package: String?
+
+            private enum CodingKeys: String, CodingKey {
+                case plugin
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                var pluginContainer = try container.nestedUnkeyedContainer(forKey: .plugin)
+                name = try pluginContainer.decode(String.self)
+                package = try pluginContainer.decodeIfPresent(String.self)
+            }
+        }
+    }
+
+    static func pluginUsagesByTarget(from data: Data) -> [String: [PackagePluginUsage]]? {
+        guard let dump = try? JSONDecoder().decode(PluginUsageDump.self, from: data) else {
+            return nil
+        }
+        let usagesByTarget = dump.targets.reduce(into: [String: [PackagePluginUsage]]()) { result, target in
+            guard let pluginUsages = target.pluginUsages, pluginUsages.isEmpty == false else { return }
+            result[target.name] = pluginUsages.map { PackagePluginUsage(name: $0.name, package: $0.package) }
+        }
+        return usagesByTarget.isEmpty ? nil : usagesByTarget
     }
 }

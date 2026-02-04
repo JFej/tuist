@@ -1275,6 +1275,50 @@ struct PackageInfoMapperTests {
         )
     }
 
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedSwiftVersionProvider
+    ) func map_whenTargetUsesBuildToolPlugin_addsPluginDependencies() async throws {
+        let basePath = try #require(FileSystem.temporaryTestDirectory)
+        let packagePath = basePath.appending(component: "Package")
+        try await fileSystem.makeDirectory(at: packagePath.appending(try RelativePath(validating: "Sources/AppTarget")))
+        try await fileSystem.makeDirectory(at: packagePath.appending(try RelativePath(validating: "Plugins/MyPlugin")))
+
+        PackageInfoPluginUsageStore.shared.setPluginUsages(
+            ["AppTarget": [PackagePluginUsage(name: "MyPlugin", package: nil)]],
+            for: packagePath
+        )
+        defer {
+            PackageInfoPluginUsageStore.shared.removePluginUsages(for: packagePath)
+        }
+
+        let project = try await subject.map(
+            package: "Package",
+            basePath: basePath,
+            packageInfos: [
+                "Package": .test(
+                    name: "Package",
+                    products: [
+                        .init(name: "MyPlugin", type: .plugin, targets: ["MyPlugin"]),
+                    ],
+                    targets: [
+                        .test(name: "AppTarget"),
+                        .test(name: "MyPlugin", type: .plugin),
+                    ],
+                    platforms: [.macos]
+                ),
+            ]
+        )
+
+        let target = try #require(project?.targets.first { $0.name == "AppTarget" })
+        #expect(
+            Set(target.dependencies) == Set([
+                .package(product: "MyPlugin", type: .plugin),
+                .target(name: "MyPlugin"),
+            ])
+        )
+    }
+
     @Test(.inTemporaryDirectory, .withMockedSwiftVersionProvider) func map_whenCustomSources() async throws {
         let basePath = try #require(FileSystem.temporaryTestDirectory)
         let sourcesPath = basePath.appending(try RelativePath(validating: "Package/Sources/Target1"))

@@ -787,6 +787,21 @@ public class GraphTraverser: GraphTraversing {
         return Set(dependencies)
     }
 
+    public func directSwiftPackagePluginExecutables(path: Path.AbsolutePath, name: String) -> Set<String> {
+        let dependencies = graph.dependencies[.target(name: name, path: path), default: []]
+
+        let pluginDependencies = dependencies.compactMap { dependency -> String? in
+            switch dependency {
+            case let .packageProduct(_, product, type) where type == .plugin:
+                return product
+            default:
+                return nil
+            }
+        }
+
+        return Set(pluginDependencies)
+    }
+
     public func directSwiftMacroTargets(path: Path.AbsolutePath, name: String) -> Set<
         GraphTargetReference
     > {
@@ -1180,7 +1195,34 @@ public class GraphTraverser: GraphTraversing {
                         return nil
                     }
                 }
-            let result = Set(precompiledMacroPluginExecutables + sourceMacroPluginExecutables)
+            let packagePluginExecutables = filterDependencies(
+                from: .target(name: name, path: path),
+                test: { dependency in
+                    switch dependency {
+                    case let .packageProduct(_, _, type):
+                        return type == .macro || type == .plugin
+                    default:
+                        return false
+                    }
+                },
+                skip: { dependency in
+                    if case .packageProduct = dependency {
+                        return true
+                    } else {
+                        return false
+                    }
+                }
+            )
+            .compactMap { dependency -> String? in
+                switch dependency {
+                case let .packageProduct(_, product, _):
+                    return "$BUILD_DIR/Debug$EFFECTIVE_PLATFORM_NAME/\(product)#\(product)"
+                default:
+                    return nil
+                }
+            }
+
+            let result = Set(precompiledMacroPluginExecutables + sourceMacroPluginExecutables + packagePluginExecutables)
             swiftPluginExecutablesCache[.target(name: name, path: path)] = result
             return result
         }

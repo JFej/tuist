@@ -1049,6 +1049,52 @@ struct ConfigGeneratorTests {
     @Test(
         .withMockedXcodeController,
         .inTemporaryDirectory
+    ) func generateTargetConfig_addsTheLoadPluginExecutableSwiftFlag_when_targetDependsOnPackagePlugin(
+    ) async throws {
+        // Given
+        let projectSettings = Settings.default
+        let app = Target.test(name: "app", platform: .iOS, product: .app)
+        let project = Project.test(targets: [app])
+        let pluginProductName = "PackagePlugin"
+
+        let graph = Graph.test(path: project.path, projects: [project.path: project], dependencies: [
+            .target(name: app.name, path: project.path): Set([
+                .packageProduct(path: project.path, product: pluginProductName, type: .plugin),
+            ]),
+        ])
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        // When
+        try await subject.generateTargetConfig(
+            app,
+            project: project,
+            pbxTarget: pbxTarget,
+            pbxproj: pbxproj,
+            projectSettings: projectSettings,
+            fileElements: ProjectFileElements(),
+            graphTraverser: graphTraverser,
+            sourceRootPath: try AbsolutePath(validating: "/project")
+        )
+
+        // Then
+        let targetSettingsResult = pbxTarget
+            .buildConfigurationList?
+            .buildConfigurations
+            .first { $0.name == "Debug" }?
+            .buildSettings
+            .toSettings()["OTHER_SWIFT_FLAGS"]
+        #expect(
+            targetSettingsResult ==
+                .array([
+                    "-load-plugin-executable",
+                    "$BUILD_DIR/Debug$EFFECTIVE_PLATFORM_NAME/\(pluginProductName)#\(pluginProductName)",
+                ])
+        )
+    }
+
+    @Test(
+        .withMockedXcodeController,
+        .inTemporaryDirectory
     ) func generateTargetConfig_doesntAddTheLoadPluginExecutableSwiftFlag_when_theTargetDependsOnAStaticFrameworkThatDoesntRepresentAMacro(
     ) async throws {
         // Given

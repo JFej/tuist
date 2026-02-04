@@ -1995,6 +1995,57 @@ struct BuildPhaseGeneratorTests {
         )
     }
 
+    @Test(
+        .withMockedSwiftVersionProvider,
+        .withMockedXcodeController,
+        .inTemporaryDirectory
+    ) func generateLinks_generatesAShellScriptBuildPhase_when_targetUsesPackagePlugin() async throws {
+        // Given
+        let app = Target.test(name: "app", platform: .iOS, product: .app)
+        let project = Project.test(targets: [app])
+        let fileElements = createProductFileElements(for: [app])
+        let pbxproj = PBXProj()
+        let pbxTarget = PBXNativeTarget(name: app.name)
+        let pluginProductName = "PackagePlugin"
+
+        let graph = Graph.test(path: project.path, projects: [project.path: project], dependencies: [
+            .target(name: app.name, path: project.path): Set([
+                .packageProduct(path: project.path, product: pluginProductName, type: .plugin),
+            ]),
+        ])
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        // When
+        try await subject.generateBuildPhases(
+            path: "/Project",
+            target: app,
+            graphTraverser: graphTraverser,
+            pbxTarget: pbxTarget,
+            fileElements: fileElements,
+            pbxproj: pbxproj
+        )
+
+        // Then
+        let buildPhase = pbxTarget
+            .buildPhases
+            .compactMap { $0 as? PBXShellScriptBuildPhase }
+            .first(where: { $0.name() == "Copy Swift Plugin executable into $BUILT_PRODUCT_DIR" })
+
+        #expect(buildPhase != nil)
+
+        let expectedScript =
+            "if [[ -f \"$BUILD_DIR/$CONFIGURATION/\(pluginProductName)\" && ! -f \"$BUILD_DIR/Debug$EFFECTIVE_PLATFORM_NAME/\(pluginProductName)\" ]]; then\n    mkdir -p \"$BUILD_DIR/Debug$EFFECTIVE_PLATFORM_NAME/\"\n    cp \"$BUILD_DIR/$CONFIGURATION/\(pluginProductName)\" \"$BUILD_DIR/Debug$EFFECTIVE_PLATFORM_NAME/\(pluginProductName)\"\nfi"
+        #expect(buildPhase?.shellScript?.contains(expectedScript) == true)
+        #expect(buildPhase?.inputPaths.contains("$BUILD_DIR/$CONFIGURATION/\(pluginProductName)") == true)
+        #expect(
+            buildPhase?.outputPaths ==
+                [
+                    "$BUILD_DIR/Debug$EFFECTIVE_PLATFORM_NAME/\(pluginProductName)",
+                    "$BUILD_DIR/Debug-$EFFECTIVE_PLATFORM_NAME/\(pluginProductName)",
+                ]
+        )
+    }
+
     // MARK: - Helpers
 
     private func createProductFileElements(for targets: [Target]) -> ProjectFileElements {

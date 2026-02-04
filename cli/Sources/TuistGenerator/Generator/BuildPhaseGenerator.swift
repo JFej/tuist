@@ -89,6 +89,14 @@ final class BuildPhaseGenerator: BuildPhaseGenerating {
             pbxTarget: pbxTarget,
             pbxproj: pbxproj
         )
+        let directSwiftPackagePluginExecutables = graphTraverser
+            .directSwiftPackagePluginExecutables(path: path, name: target.name)
+            .sorted()
+        try generateCopySwiftPluginExecutableScriptBuildPhase(
+            executableNames: directSwiftPackagePluginExecutables,
+            pbxTarget: pbxTarget,
+            pbxproj: pbxproj
+        )
 
         try await generateSourcesBuildPhase(
             files: target.sources,
@@ -461,10 +469,6 @@ final class BuildPhaseGenerator: BuildPhaseGenerating {
         pbxTarget: PBXTarget,
         pbxproj: PBXProj
     ) throws {
-        if directSwiftMacroExecutables.isEmpty { return }
-
-        let copySwiftMacrosBuildPhase = PBXShellScriptBuildPhase(name: "Copy Swift Macro executable into $BUILT_PRODUCT_DIR")
-
         let executableNames = directSwiftMacroExecutables.compactMap {
             switch $0 {
             case let .product(_, productName, _, _):
@@ -473,6 +477,37 @@ final class BuildPhaseGenerator: BuildPhaseGenerating {
                 return nil
             }
         }
+
+        try generateCopySwiftExecutableScriptBuildPhase(
+            executableNames: executableNames,
+            buildPhaseName: "Copy Swift Macro executable into $BUILT_PRODUCT_DIR",
+            pbxTarget: pbxTarget,
+            pbxproj: pbxproj
+        )
+    }
+
+    private func generateCopySwiftPluginExecutableScriptBuildPhase(
+        executableNames: [String],
+        pbxTarget: PBXTarget,
+        pbxproj: PBXProj
+    ) throws {
+        try generateCopySwiftExecutableScriptBuildPhase(
+            executableNames: executableNames,
+            buildPhaseName: "Copy Swift Plugin executable into $BUILT_PRODUCT_DIR",
+            pbxTarget: pbxTarget,
+            pbxproj: pbxproj
+        )
+    }
+
+    private func generateCopySwiftExecutableScriptBuildPhase(
+        executableNames: [String],
+        buildPhaseName: String,
+        pbxTarget: PBXTarget,
+        pbxproj: PBXProj
+    ) throws {
+        if executableNames.isEmpty { return }
+
+        let copySwiftMacrosBuildPhase = PBXShellScriptBuildPhase(name: buildPhaseName)
 
         let copyLines = executableNames.map {
             """
@@ -485,7 +520,7 @@ final class BuildPhaseGenerator: BuildPhaseGenerating {
         copySwiftMacrosBuildPhase.shellScript = """
         #  This build phase serves two purposes:
         #  - Force Xcode build system to compile the macOS executable transitively when compiling for non-macOS destinations
-        #  - Place the artifacts in the "Debug" directory where the built artifacts for the active destination live. We default to "Debug" because otherwise the Xcode editor fails to resolve the macro references.
+        #  - Place the artifacts in the "Debug" directory where the built artifacts for the active destination live.
         \(copyLines.joined(separator: "\n"))
         """
 
