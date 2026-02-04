@@ -2046,6 +2046,46 @@ struct BuildPhaseGeneratorTests {
         )
     }
 
+    @Test(
+        .withMockedSwiftVersionProvider,
+        .withMockedXcodeController,
+        .inTemporaryDirectory
+    ) func generateLinks_addsBuildToolPluginPhase_when_targetUsesPackagePlugin() async throws {
+        // Given
+        let app = Target.test(name: "app", platform: .iOS, product: .app)
+        let project = Project.test(targets: [app])
+        let fileElements = createProductFileElements(for: [app])
+        let pbxproj = PBXProj()
+        let pbxTarget = PBXNativeTarget(name: app.name)
+        let pluginProductName = "PackagePlugin"
+
+        let graph = Graph.test(path: project.path, projects: [project.path: project], dependencies: [
+            .target(name: app.name, path: project.path): Set([
+                .packageProduct(path: project.path, product: pluginProductName, type: .plugin),
+            ]),
+        ])
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        // When
+        try await subject.generateBuildPhases(
+            path: "/Project",
+            target: app,
+            graphTraverser: graphTraverser,
+            pbxTarget: pbxTarget,
+            fileElements: fileElements,
+            pbxproj: pbxproj
+        )
+
+        // Then
+        let buildPhase = pbxTarget
+            .buildPhases
+            .compactMap { $0 as? PBXShellScriptBuildPhase }
+            .first(where: { $0.name() == "Run Build Tool Plug-ins" })
+
+        #expect(buildPhase != nil)
+        #expect(buildPhase?.files?.isEmpty == false)
+    }
+
     // MARK: - Helpers
 
     private func createProductFileElements(for targets: [Target]) -> ProjectFileElements {

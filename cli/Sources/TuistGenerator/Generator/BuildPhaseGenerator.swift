@@ -97,6 +97,11 @@ final class BuildPhaseGenerator: BuildPhaseGenerating {
             pbxTarget: pbxTarget,
             pbxproj: pbxproj
         )
+        try generateBuildToolPluginBuildPhase(
+            pluginProductNames: directSwiftPackagePluginExecutables,
+            pbxTarget: pbxTarget,
+            pbxproj: pbxproj
+        )
 
         try await generateSourcesBuildPhase(
             files: target.sources,
@@ -535,6 +540,29 @@ final class BuildPhaseGenerator: BuildPhaseGenerating {
 
         pbxproj.add(object: copySwiftMacrosBuildPhase)
         pbxTarget.buildPhases.append(copySwiftMacrosBuildPhase)
+    }
+
+    private func generateBuildToolPluginBuildPhase(
+        pluginProductNames: [String],
+        pbxTarget: PBXTarget,
+        pbxproj: PBXProj
+    ) throws {
+        guard pluginProductNames.isEmpty == false else { return }
+
+        let buildPhase = PBXShellScriptBuildPhase(name: "Run Build Tool Plug-ins")
+        buildPhase.shellScript = "true"
+
+        let buildFiles: [PBXBuildFile] = pluginProductNames.map { productName in
+            let productDependency = XCSwiftPackageProductDependency(productName: productName, isPlugin: true)
+            pbxproj.add(object: productDependency)
+            let buildFile = PBXBuildFile(product: productDependency)
+            pbxproj.add(object: buildFile)
+            return buildFile
+        }
+
+        buildPhase.files = buildFiles
+        pbxproj.add(object: buildPhase)
+        pbxTarget.buildPhases.append(buildPhase)
     }
 
     private func generateResourcesBuildFile(
